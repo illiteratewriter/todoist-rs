@@ -220,6 +220,100 @@ pub mod date_format {
         D: Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        NaiveDate::parse_from_str(&s, "%Y-%m-%d").map_err(serde::de::Error::custom)
+        if let Ok(date) = NaiveDate::parse_from_str(&s, "%Y-%m-%d") {
+            return Ok(date);
+        }
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&s) {
+            return Ok(dt.date_naive());
+        }
+        if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M:%S%.f") {
+            return Ok(dt.date());
+        }
+        Err(serde::de::Error::custom(format!(
+            "invalid Todoist due date: {s}"
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserialize_due_with_plain_date() {
+        let json = r#"{
+            "string": "Mar 15",
+            "date": "2024-03-15",
+            "is_recurring": false,
+            "datetime": null,
+            "timezone": null
+        }"#;
+        let due: Due = serde_json::from_str(json).expect("plain date should deserialize");
+        assert_eq!(due.date, NaiveDate::from_ymd_opt(2024, 3, 15).unwrap());
+    }
+
+    #[test]
+    fn deserialize_due_with_rfc3339_utc_datetime() {
+        let json = r#"{
+            "string": "Mar 15 12:00",
+            "date": "2024-03-15T12:00:00Z",
+            "is_recurring": false,
+            "datetime": "2024-03-15T12:00:00Z",
+            "timezone": "UTC"
+        }"#;
+        let due: Due = serde_json::from_str(json).expect("RFC3339 UTC datetime should deserialize");
+        assert_eq!(due.date, NaiveDate::from_ymd_opt(2024, 3, 15).unwrap());
+    }
+
+    #[test]
+    fn deserialize_due_with_naive_datetime() {
+        let json = r#"{
+            "string": "Mar 15 12:00",
+            "date": "2024-03-15T12:00:00",
+            "is_recurring": false,
+            "datetime": "2024-03-15T12:00:00",
+            "timezone": null
+        }"#;
+        let due: Due = serde_json::from_str(json).expect("naive datetime should deserialize");
+        assert_eq!(due.date, NaiveDate::from_ymd_opt(2024, 3, 15).unwrap());
+    }
+
+    #[test]
+    fn deserialize_due_with_fractional_utc_datetime() {
+        let json = r#"{
+            "string": "Mar 15 12:00",
+            "date": "2024-03-15T12:00:00.000000Z",
+            "is_recurring": false,
+            "datetime": "2024-03-15T12:00:00.000000Z",
+            "timezone": "UTC"
+        }"#;
+        let due: Due = serde_json::from_str(json).expect("fractional RFC3339 UTC datetime should deserialize");
+        assert_eq!(due.date, NaiveDate::from_ymd_opt(2024, 3, 15).unwrap());
+    }
+
+    #[test]
+    fn deserialize_due_rejects_invalid_date() {
+        let json = r#"{
+            "string": "invalid",
+            "date": "not-a-date",
+            "is_recurring": false,
+            "datetime": null,
+            "timezone": null
+        }"#;
+        let res: Result<Due, _> = serde_json::from_str(json);
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn deserialize_due_with_offset_datetime() {
+        let json = r#"{
+            "string": "Mar 15 12:00",
+            "date": "2024-03-15T12:00:00+02:00",
+            "is_recurring": false,
+            "datetime": "2024-03-15T12:00:00+02:00",
+            "timezone": "Europe/Berlin"
+        }"#;
+        let due: Due = serde_json::from_str(json).expect("offset datetime should deserialize");
+        assert_eq!(due.date, NaiveDate::from_ymd_opt(2024, 3, 15).unwrap());
     }
 }
